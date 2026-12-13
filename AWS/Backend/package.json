@@ -1,0 +1,10 @@
+{
+  "name": "cloudvault-s3-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.690.0",
+    "@aws-sdk/s3-request-presigner": "^3.690.0"
+  }
+}

@@ -1,0 +1,165 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: CloudVault S3 Storage Management Backend (API Gateway + Lambda + Private S3)
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: Frontend origin URL (e.g. http://localhost:5500 or https://your-domain.com)
+  PresignTtlSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 60
+    MaxValue: 3600
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        BUCKET_NAME: !Ref StorageBucket
+        PRESIGN_TTL_SEC: !Ref PresignTtlSeconds
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+
+Resources:
+  StorageBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - "*"
+            AllowedMethods:
+              - PUT
+              - GET
+              - HEAD
+            AllowedOrigins:
+              - !Ref AllowedOrigin
+            ExposedHeaders:
+              - ETag
+            MaxAge: 3600
+
+  CloudVaultApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowMethods: "'GET,POST,DELETE,OPTIONS'"
+
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/health.handler
+      Events:
+        GetHealth:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CloudVaultApi
+            Path: /health
+            Method: GET
+
+  UploadUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/uploadUrl.handler
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref StorageBucket
+      Events:
+        PostUploadUrl:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CloudVaultApi
+            Path: /upload-url
+            Method: POST
+
+  ListFilesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/listFiles.handler
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref StorageBucket
+      Events:
+        GetFiles:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CloudVaultApi
+            Path: /files
+            Method: GET
+
+  DownloadUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/downloadUrl.handler
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref StorageBucket
+      Events:
+        PostDownloadUrl:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CloudVaultApi
+            Path: /download-url
+            Method: POST
+
+  DeleteFileFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/deleteFile.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:DeleteObject
+              Resource: !Sub "${StorageBucket.Arn}/*"
+      Events:
+        DeleteFile:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CloudVaultApi
+            Path: /files
+            Method: DELETE
+
+  StorageUsageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/storageUsage.handler
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref StorageBucket
+      Events:
+        GetStorageUsage:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CloudVaultApi
+            Path: /storage/usage
+            Method: GET
+
+Outputs:
+  ApiBaseUrl:
+    Description: Put this value in frontend/config.js as API_BASE_URL
+    Value: !Sub "https://${CloudVaultApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  BucketName:
+    Description: Created private S3 bucket name
+    Value: !Ref StorageBucket
